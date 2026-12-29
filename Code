@@ -1,0 +1,200 @@
+// Ukulele audio-reactive NeoPixel ring (24) + RGB LED.
+
+#include <Adafruit_NeoPixel.h>
+
+#define LED_PIN    8
+#define NUM_LEDS   24
+#define MIC_PIN    A0    
+
+const int PIN_R = 9;
+const int PIN_G = 10;
+const int PIN_B = 11;
+const bool COMMON_ANODE = false;        
+const float LED_MAX = 1.0f;             
+
+const uint8_t RING_BRIGHTNESS = 60;
+const int RING_OFFSET = 0;             
+
+const unsigned long WINDOW_US = 25000;  
+const float NOISE_MARGIN = 6.0f;        
+const float MIN_RANGE = 40.0f;          
+const float PLUCK_JUMP = 0.22f;         
+const unsigned long PLUCK_GAP_MS = 140; 
+
+const float RIPPLE_SPEED = 0.022f;      
+const float RIPPLE_FADE_MS = 650.0f;    
+const float HUE_STEP = 9000.0f;         
+
+Adafruit_NeoPixel ring(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
+
+float baseline = 512;                   
+float floorAmp = 30;                    
+float peakAmp = 120;                    
+float smoothLvl = 0;                    
+float pitchHz = 0;
+float prevP2P = 40;
+
+bool pitchColours = true;
+bool printing = false;
+
+unsigned long lastPluck = 0;
+float pluckStrength = 0;
+uint16_t pluckHue = 0;
+uint16_t baseHue = 43000;
+uint16_t hueRun = 0;
+
+bool above = false;
+
+void listen(float &p2p, float &freq) {
+  unsigned long start = micros();
+  int mn = 1023, mx = 0;
+  long sum = 0;
+  int n = 0, cycles = 0;
+  float hyst = max(6.0f, prevP2P / 6.0f);
+
+  while (micros() - start < WINDOW_US) {
+    int s = analogRead(MIC_PIN);
+    if (s < mn) mn = s;
+    if (s > mx) mx = s;
+    sum += s;
+    n++;
+    if (!above && s > baseline + hyst) { above = true; cycles++; }
+    else if (above && s < baseline - hyst) above = false;
+  }
+
+  if (n > 0) baseline += ((float)sum / n - baseline) * 0.05f;
+  p2p = (float)(mx - mn);
+  float seconds = (micros() - start) / 1e6f;
+  freq = cycles / seconds;
+}
+
+void setRgb(int r, int g, int b) {
+  r = constrain((int)(r * LED_MAX), 0, 255);
+  g = constrain((int)(g * LED_MAX), 0, 255);
+  b = constrain((int)(b * LED_MAX), 0, 255);
+  if (COMMON_ANODE) { r = 255 - r; g = 255 - g; b = 255 - b; }
+  analogWrite(PIN_R, r);
+  analogWrite(PIN_G, g);
+  analogWrite(PIN_B, b);
+}
+
+void updateRgb(unsigned long ms) {
+  float age = (float)(ms - lastPluck);
+  float fade = constrain(exp(-age / RIPPLE_FADE_MS) * pluckStrength, 0.0f, 1.0f);
+  float idle = 0.06f + 0.04f * sin(ms * 0.002f);
+  float v = constrain(idle + smoothLvl * 0.8f, 0.0f, 1.0f);
+
+  uint32_t glow  = ring.ColorHSV(baseHue, 255, (uint8_t)(v * 255.0f));
+  uint32_t flash = ring.ColorHSV(pluckHue, 160, (uint8_t)(fade * 255.0f));
+
+  int r = ((glow >> 16) & 0xFF) + ((flash >> 16) & 0xFF);
+  int g = ((glow >> 8) & 0xFF)  + ((flash >> 8) & 0xFF);
+  int b = (glow & 0xFF)         + (flash & 0xFF);
+
+  uint32_t c = ring.gamma32(ring.Color(min(r, 255), min(g, 255), min(b, 255)));
+  setRgb((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
+}
+
+void drawRing(unsigned long ms) {
+  float half = NUM_LEDS / 2.0f;
+  float fill = smoothLvl * half;
+  float age = (float)(ms - lastPluck);
+  float front = age * RIPPLE_SPEED;
+  float fade = exp(-age / RIPPLE_FADE_MS) * pluckStrength;
+  float idle = 5.0f + 4.0f * sin(ms * 0.002f);
+
+  for (int i = 0; i < NUM_LEDS; i++) {
+    int d = min(i, NUM_LEDS - i);                       
+
+    float b = constrain(fill - d + 0.5f, 0.0f, 1.0f);
+    uint16_t hue = baseHue + (uint32_t)d * 5000UL;
+    uint32_t vu = ring.ColorHSV(hue, 255, (uint8_t)(b * 255.0f));
+
+    float dd = d - front;
+    float r = exp(-dd * dd / 3.0f) * fade;
+    uint32_t rp = ring.ColorHSV(pluckHue, 190, (uint8_t)(constrain(r, 0.0f, 1.0f) * 255.0f));
+
+    uint32_t id = ring.ColorHSV(baseHue + d * 2000, 255, (uint8_t)idle);
+
+    int red = ((vu >> 16) & 0xFF) + ((rp >> 16) & 0xFF) + ((id >> 16) & 0xFF);
+    int grn = ((vu >> 8) & 0xFF)  + ((rp >> 8) & 0xFF)  + ((id >> 8) & 0xFF);
+    int blu = (vu & 0xFF)         + (rp & 0xFF)         + (id & 0xFF);
+
+    ring.setPixelColor((i + RING_OFFSET) % NUM_LEDS,
+                       ring.gamma32(ring.Color(min(red, 255), min(grn, 255), min(blu, 255))));
+  }
+  ring.show();
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PIN_R, OUTPUT);
+  pinMode(PIN_G, OUTPUT);
+  pinMode(PIN_B, OUTPUT);
+  setRgb(0, 0, 0);
+  ring.begin();
+  ring.setBrightness(RING_BRIGHTNESS);
+  ring.show();
+  baseline = analogRead(MIC_PIN);
+}
+
+void loop() {
+  while (Serial.available()) {
+    char ch = Serial.read();
+    if (ch == 'p') printing = !printing;
+    else if (ch == 'h') {
+      pitchColours = !pitchColours;
+      Serial.println(pitchColours ? "colours follow pitch" : "colours step around the rainbow");
+    }
+  }
+
+  unsigned long ms = millis();
+  float p2p, freq;
+  listen(p2p, freq);
+  prevP2P = p2p;
+
+  if (p2p < floorAmp) floorAmp = p2p;
+  else floorAmp += (p2p - floorAmp) * 0.0003f;
+  peakAmp = max(p2p, peakAmp * 0.995f);
+  peakAmp = max(peakAmp, floorAmp + MIN_RANGE);
+
+  float norm = (p2p - floorAmp - NOISE_MARGIN) / (peakAmp - floorAmp);
+  norm = constrain(norm, 0.0f, 1.0f);
+
+  if (norm > 0.12f && freq > 150.0f && freq < 1200.0f) {
+    pitchHz = (pitchHz == 0) ? freq : pitchHz * 0.7f + freq * 0.3f;
+  } else if (norm < 0.05f) {
+    pitchHz = 0;
+  }
+
+  if (norm - smoothLvl > PLUCK_JUMP && norm > 0.2f && ms - lastPluck > PLUCK_GAP_MS) {
+    lastPluck = ms;
+    pluckStrength = 0.5f + 0.5f * norm;
+    if (pitchColours && pitchHz > 0) {
+      float t = log(pitchHz / 200.0f) / log(4.5f);      
+      pluckHue = (uint16_t)(constrain(t, 0.0f, 1.0f) * 52000.0f);
+    } else {
+      hueRun += (uint16_t)HUE_STEP;
+      pluckHue = hueRun;
+    }
+    baseHue = pluckHue + 21000;                          
+  }
+
+  if (norm > smoothLvl) smoothLvl += (norm - smoothLvl) * 0.6f;
+  else smoothLvl += (norm - smoothLvl) * 0.08f;
+
+  drawRing(ms);
+  updateRgb(ms);
+
+  if (printing) {
+    static unsigned long lastPrint = 0;
+    if (ms - lastPrint > 150) {
+      lastPrint = ms;
+      Serial.print("p2p "); Serial.print(p2p, 0);
+      Serial.print("  floor "); Serial.print(floorAmp, 0);
+      Serial.print("  peak "); Serial.print(peakAmp, 0);
+      Serial.print("  level "); Serial.print(smoothLvl, 2);
+      Serial.print("  pitch "); Serial.println(pitchHz, 0);
+    }
+  }
+}
