@@ -1,7 +1,6 @@
-// Ukulele audio-reactive NeoPixel ring (24) + RGB LED.
-// Here, I'm using an Audio sensor, a NeoPixel ring, and an extra RGB LED for more effects.
+Ukulele audio-reactive NeoPixel ring (24) + RGB LED.
+Here, I'm using an Audio sensor, a NeoPixel ring, and an extra RGB LED for more effects.
 
-Here's the build in action:
 <img width="470" height="264" alt="NeoPixel_Audio" src="https://github.com/user-attachments/assets/bbc93306-37a0-447c-addb-044ab2dbe450" />
 
 Here's the NeoPixel I'm using:
