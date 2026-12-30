@@ -11,5 +11,8 @@ The other parts for this build:
 
 <img width="1280" height="720" alt="AudioSensor" src="https://github.com/user-attachments/assets/af0189fa-be2d-487b-a6b9-28a2cf76857b" />
 
+<img width="1280" height="720" alt="Ukulele_Sensor" src="https://github.com/user-attachments/assets/49c19988-f26c-4443-b86f-9a51d897b202" />
+
+
 
 
